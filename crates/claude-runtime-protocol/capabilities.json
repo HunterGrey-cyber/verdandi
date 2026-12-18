@@ -1,6 +1,6 @@
 {
   "//": "The one source for the protocol numbers, the capability strings and the permission-mode strings. Read by crates/claude-runtime-protocol/build.rs (Rust constants) and by apps/claude-sidecar/scripts/generateProtocolConstants.mjs (TypeScript constants); tests on both sides fail if either drifts from this file. Rules and the meaning of each field: COMPATIBILITY.md next to this file.",
-  "protocol": {"major": 3, "minor": 26},
+  "protocol": {"major": 3, "minor": 27},
   "capabilities": [
     {"name": "handshake", "since_minor": 0, "baseline": true},
     {"name": "create_session", "since_minor": 0, "baseline": true},
@@ -64,6 +64,7 @@
     {"name": "text_block_start", "since_minor": 25},
     {"name": "plan_mode_v1", "since_minor": 26},
     {"name": "turn_content_v1", "since_minor": 26},
+    {"name": "api_request_progress", "since_minor": 27},
     {"name": "executable_host_cli", "since_minor": 1},
     {"name": "executable_sdk_bundled", "since_minor": 1, "when": "sdk_bundled"}
   ],
@@ -267,6 +268,11 @@
       "new message verdandi.claude.runtime.v1.SetPlanningResponse",
       "new enum verdandi.claude.runtime.v1.PlanExecutionMode",
       "verdandi.claude.runtime.v1.RuntimeService: new rpc SetPlanning"
+    ]},
+    {"minor": 27, "date": "2026-12-13", "released": "claude-sidecar-v0.6.0", "wire_fingerprint": "427449ddb59d0f981ef38a7d74d897b08d4f16df4f222d7ab58cdb23a9d18f86", "summary": "Where the main thread's API request stands (api_request_progress): the ApiRequestProgress event (stages REQUESTING, RESPONDING, THINKING, from the CLI's system/status requesting, the response's message_start and its thinking blocks, with the thinking token estimate), and on an API_RETRY SessionNotice the first-byte wait the CLI reports (no_response_waited_ms, no_response_retry_wait_ms).", "wire_additions": [
+      "verdandi.claude.runtime.v1.SessionEvent: new field optional .verdandi.claude.runtime.v1.ApiRequestProgress api_request_progress = 70 (oneof event)",
+      "new message verdandi.claude.runtime.v1.ApiRequestProgress",
+      "new enum verdandi.claude.runtime.v1.ApiRequestStage"
     ]}
   ]
 }

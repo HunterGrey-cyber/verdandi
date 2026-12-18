@@ -442,15 +442,15 @@ test('InteractionResolved of a question carries kind QUESTION', async () => {
 
 // ---- The handshake ---------------------------------------------------------------------------------------------------
 
-test('3.26: the handshake reports minor 26 and advertises plan mode, image content and its limits', async () => {
-  assert.equal(PROTOCOL_MINOR, 26);
+test('3.26: the handshake reports minor 26 or later and advertises plan mode, image content and its limits', async () => {
+  assert.ok(PROTOCOL_MINOR >= 26);
   for (const taskOutputRead of [false, true]) {
     const advertised = handshakeCapabilities({ ...ALL_FACTS, taskOutputRead });
     assert.deepEqual(advertised.filter((name) => name === 'plan_mode_v1' || name === 'turn_content_v1'), ['plan_mode_v1', 'turn_content_v1']);
   }
   const { impl } = setup();
   const response = await rpc<HandshakeResponse>(impl.handshake as Handler, { clientProtocolMajor: 3 });
-  assert.equal(response.protocolMinor, 26);
+  assert.ok(response.protocolMinor >= 26);
   assert.equal(response.capabilities.includes('plan_mode_v1'), true);
   assert.equal(response.capabilities.includes('turn_content_v1'), true);
   const limits = {

@@ -4,6 +4,7 @@ import type { ClaudeRuntimeEvent } from '@verdandi/claude-runtime';
 import { cut, ID_MAX_CHARS, WORD_MAX_CHARS, DESCRIPTION_MAX_CHARS, TEXT_MAX_CHARS, PATH_MAX_CHARS, WORKFLOW_LABEL_MAX_CHARS, MAX_TASKS_PER_LEVEL, MAX_WORKFLOW_PHASES, MAX_WORKFLOW_AGENTS } from '../src/bounds.js';
 import { extractTurnId, translateEvent } from '../src/eventTranslation.js';
 import {
+  ApiRequestStage,
   InteractionKind,
   InteractionOutcome,
   NoticeLevel,
@@ -244,6 +245,8 @@ test('session_notice: every field set, and only kind and level', () => {
     holdState: PeerHoldState.PEER_HOLD_STATE_DROPPED,
     errorKind: 'overloaded',
     fallbackScope: 'local',
+    noResponseWaitedMs: undefined,
+    noResponseRetryWaitMs: undefined,
   });
   const bare = assertGolden('session_notice bare', { type: 'session_notice', kind: 'compacting', level: 'info' }, '0a01731007180992020408051001').sessionNotice!;
   assert.equal(bare.kind, SessionNoticeKind.SESSION_NOTICE_KIND_COMPACTING);
@@ -541,4 +544,25 @@ test('bound: a question set is passed whole, never cut', () => {
   }).decoded.interactionRequested!.questions!.questions;
   assert.equal(questions[0]?.question, long);
   assert.equal(questions[0]?.options[0]?.preview, long);
+});
+
+test('api_request_progress: each stage, the thinking estimate, and the turn id on the envelope', () => {
+  const stages = [['requesting', ApiRequestStage.API_REQUEST_STAGE_REQUESTING], ['responding', ApiRequestStage.API_REQUEST_STAGE_RESPONDING], ['thinking', ApiRequestStage.API_REQUEST_STAGE_THINKING]] as const;
+  for (const [stage, value] of stages) {
+    const decoded = wire({ type: 'api_request_progress', turnId: 'T', stage }).decoded.apiRequestProgress!;
+    assert.equal(decoded.stage, value, stage);
+    assert.equal(decoded.turnId, 'T');
+    assert.equal(decoded.thinkingTokens, undefined, `${stage}: no estimate stays absent`);
+  }
+  assert.equal(wire({ type: 'api_request_progress', turnId: 'T', stage: 'thinking', thinkingTokens: 4200 }).decoded.apiRequestProgress!.thinkingTokens, 4200n);
+  assert.equal(extractTurnId({ type: 'api_request_progress', turnId: 'T', stage: 'requesting' }), 'T');
+});
+
+test('session_notice: the first-byte wait of an api_retry travels as two fields, absent when unstated', () => {
+  const stalled = wire({ type: 'session_notice', kind: 'api_retry', level: 'notice', attempt: 1, maxRetries: 1, noResponseWaitedMs: 181000, noResponseRetryWaitMs: 599000 }).decoded.sessionNotice!;
+  assert.equal(stalled.noResponseWaitedMs, 181000n);
+  assert.equal(stalled.noResponseRetryWaitMs, 599000n);
+  const plain = wire({ type: 'session_notice', kind: 'api_retry', level: 'notice', attempt: 1 }).decoded.sessionNotice!;
+  assert.equal(plain.noResponseWaitedMs, undefined);
+  assert.equal(plain.noResponseRetryWaitMs, undefined);
 });

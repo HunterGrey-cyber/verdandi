@@ -4,6 +4,7 @@ import type { McpSdkServerConfigWithInstance, Options, SDKMessage, SDKUserMessag
 import { randomUUID } from 'node:crypto';
 import { hasParent, translateMessage, turnFrameOf, type TranslationContext } from './eventTranslation.js';
 import { TurnTracker, type ResultFacts, type TrackerStep } from './turnTracker.js';
+import { ApiRequestProgressReader } from './apiRequestProgress.js';
 import { BackgroundTasks } from './backgroundTasks.js';
 import type { AccountIdentity, AppliedSettings, ClaudeHostPolicy, ClaudeRuntimeEvent, ClaudeSessionConfig, ClientInteractions, EffectiveSessionOptions, EffectiveToolOptions, PermissionOutcome, SendTurnOptions as TextSendTurnOptions, SessionCloseReason, SlashCommandInfo, SteerDropReason, SteerTurnOptions, TaskOutputResult, TurnOutcome, ModelOption } from './types.js';
 import type { EffortLevel, ModelInfo, PermissionMode as SdkPermissionMode } from '@anthropic-ai/claude-agent-sdk';
@@ -1000,6 +1001,8 @@ export class ClaudeRuntimeSession {
   /** The API message id of the partial-streaming message in flight, per `parent_tool_use_id` (''
    * for the main thread), from each stream's `message_start`. See TranslationContext.streamMessageId. */
   private readonly streamMessageIds = new Map<string, string>();
+  /** Where the main thread's API request stands; see `ApiRequestProgressReader`. */
+  private readonly apiRequestProgress = new ApiRequestProgressReader();
   /** The block index of the last text block that streamed a delta, per stream like `streamMessageIds`,
    * cleared at each `message_start`. See TranslationContext.streamTextBlockIndex. */
   private readonly streamTextBlockIndexes = new Map<string, number | null>();
@@ -1441,6 +1444,7 @@ export class ClaudeRuntimeSession {
     }
     if (dropped > 0) this.onDiagnostic(`dropped ${dropped} malformed cause entries`);
     if (message.type === 'result' && frame.kind === 'result') {
+      if (this.partialStreaming) this.apiRequestProgress.read(raw);
       return this.translateResult(message, frame);
     }
     const lifecycle = child ? undefined : this.lifecycleFrame(message);
@@ -1505,6 +1509,13 @@ export class ClaudeRuntimeSession {
       ...(this.permissionDeniedEvents ? { permissionDeniedEvents: true } : {}),
     };
     const events = translateMessage(message, ctx);
+    if (!child && this.partialStreaming) {
+      // After the frame's own events: a `requesting` status still reaches the host as the notice it was.
+      // Only a partially streaming session produces stream events; without them REQUESTING would never
+      // be followed by RESPONDING, so no progress frame is read at all unless partial streaming is on.
+      const progress = this.apiRequestProgress.read(raw);
+      if (progress !== undefined) events.push({ type: 'api_request_progress', turnId: this.currentTurnId ?? '', ...progress });
+    }
     if (!child && message.type === 'system' && raw.subtype === 'status' && typeof raw.permissionMode === 'string' && raw.permissionMode !== '') {
       this.cliModeEvidence.fromReport(raw.permissionMode);
       if (raw.permissionMode !== this.lastCliMode) {

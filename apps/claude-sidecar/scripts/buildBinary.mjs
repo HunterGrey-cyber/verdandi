@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { extractVerifiedNode } from './extractNode.mjs';
 import { loadNodePin } from './nodePin.mjs';
 import { bundledPackages, checkManifest, describeBuild } from './buildManifest.mjs';
+import { filterLiefNoise } from './filterPostjectOutput.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = join(here, '..');
@@ -193,7 +194,39 @@ try {
 } catch {
   step('strip unavailable -- shipping an unstripped binary (larger, otherwise identical)');
 }
-run('npx', ['postject', outPath, 'NODE_SEA_BLOB', blobPath, '--sentinel-fuse', SEA_FUSE]);
+// postject bundles LIEF, whose ELF parser prints harmless `.note*` section-name warnings on Linux.
+// Capture stdout/stderr so only those exact lines are dropped while real warnings and errors still show.
+const postject = spawnSync(
+  'npx',
+  ['postject', outPath, 'NODE_SEA_BLOB', blobPath, '--sentinel-fuse', SEA_FUSE],
+  // latin1 maps every byte to one character and back, so output that is not valid UTF-8 is replayed unchanged.
+  { encoding: 'latin1', stdio: ['inherit', 'pipe', 'pipe'], cwd: repoRoot, maxBuffer: 64 * 1024 * 1024 },
+);
+const filteredStdout = filterLiefNoise(postject.stdout ?? '');
+const filteredStderr = filterLiefNoise(postject.stderr ?? '');
+if (filteredStdout.kept.length > 0) {
+  process.stdout.write(Buffer.from(filteredStdout.kept, 'latin1'));
+}
+if (filteredStderr.kept.length > 0) {
+  process.stderr.write(Buffer.from(filteredStderr.kept, 'latin1'));
+}
+const droppedLiefLines = filteredStdout.dropped + filteredStderr.dropped;
+if (droppedLiefLines > 0) {
+  step(`dropped ${droppedLiefLines} known harmless LIEF warning lines from postject`);
+}
+if (postject.error) {
+  throw new Error(`buildBinary: postject failed to start: ${postject.error.message}`, { cause: postject.error });
+}
+if (postject.signal) {
+  const err = new Error(`buildBinary: postject terminated by signal ${postject.signal}`);
+  err.signal = postject.signal;
+  throw err;
+}
+if (postject.status !== 0) {
+  const err = new Error(`buildBinary: postject exited with status ${postject.status}`);
+  err.status = postject.status;
+  throw err;
+}
 
 // 6. Smoke test. A build that produces an unrunnable binary and reports success is the failure this
 //    whole exercise is about: the bundle BUILDS clean and dies on first run. Both checks run against

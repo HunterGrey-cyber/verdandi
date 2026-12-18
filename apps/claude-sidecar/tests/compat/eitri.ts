@@ -149,6 +149,21 @@ export const ALLOWED_UNDECODABLE_EVENT_ARMS: ReadonlyMap<number, { name: string;
         'nothing fail-closed is reported only here.',
     },
   ],
+  [
+    70,
+    {
+      name: 'ApiRequestProgress',
+      reason:
+        'Where the main thread\'s current API request stands: REQUESTING from system/status: requesting, RESPONDING from ' +
+        'message_start, and THINKING from a thinking block start or its running token estimate. The handshake cannot tell a ' +
+        'client that reads it from one that does not, so every client gets it. What Eitri 0.2.0 misses is telling apart ' +
+        '"the API has not answered yet" from "the model is thinking" during the silence before text or tool frames arrive. ' +
+        'The system/status: requesting frame still reaches it as the ProviderNotice it always got, text and tool frames ' +
+        'still arrive on their existing arms, permissions are still PermissionRequested/PermissionResolved decided by the ' +
+        'sidecar, and a failed or stalled turn still ends with TurnCompleted (is_error, terminal_reason, api_error_status, ' +
+        'errors); nothing fail-closed is reported only here.',
+    },
+  ],
 ]);
 
 /** Field numbers present at the top level of a protobuf message, in wire order. Throws on a malformed buffer. */

@@ -1477,6 +1477,11 @@ message SessionNotice {
   optional string error_kind = 18;
   // A model refusal's fallback scope, `session` or `local`; absent means `session`.
   optional string fallback_scope = 19;
+  // API_RETRY only, capability 'api_request_progress': set when the failed attempt got no response
+  // headers within the CLI's first-byte window. How long that attempt waited, in milliseconds.
+  optional uint64 no_response_waited_ms = 20;
+  // With no_response_waited_ms: how long the retry waits for headers, in milliseconds.
+  optional uint64 no_response_retry_wait_ms = 21;
 }
 
 enum SessionNoticeKind {
@@ -1799,6 +1804,36 @@ message ResumeOutcome {
 // this kind. A watcher that attaches after the last report is sent it again.
 message CliModeReported {
   string permission_mode = 1;
+}
+
+// Capability 'api_request_progress'. Where the main thread's current API request stands, read from the
+// CLI's own frames, so a host can tell "the API has not answered yet" from "the model is working". A
+// subagent's requests are not reported. Emitted only on a session created with partial streaming
+// (STREAMING_MODE_PARTIAL): without partial streaming there are no stream events, so REQUESTING would
+// never be followed by RESPONDING and no stage is reported at all. Each stage is a report of a frame
+// the CLI sent, never inferred from silence: REQUESTING is the CLI's `system/status: requesting`
+// (always reported, starting a new attempt), RESPONDING the response's `message_start` or a
+// non-thinking `content_block_start` stream event (the API answered, or the response moved on from a
+// thinking block to another block), THINKING a thinking block starting or reporting its running token
+// estimate. Stage memory covers one attempt: RESPONDING and THINKING (without thinking_tokens) are
+// reported only when the stage differs from the last one reported in the current attempt. The CLI
+// sends no REQUESTING frame for a retry after `system/api_retry`; the SessionNotice of kind API_RETRY
+// is the sign that a new attempt follows, and both `system/api_retry` and a turn's `result` clear the
+// stage memory and thinking state so a retry attempt and a new turn start anew.
+message ApiRequestProgress {
+  string turn_id = 1;
+  ApiRequestStage stage = 2;
+  // THINKING: the CLI's running estimate of the current thinking block's tokens, when it gave one.
+  // Estimates count inside a thinking block, from its start to its stop (`content_block_stop` or
+  // `message_stop`), and report each time the block's running sum crosses a multiple of 1000.
+  optional uint64 thinking_tokens = 3;
+}
+
+enum ApiRequestStage {
+  API_REQUEST_STAGE_UNSPECIFIED = 0;
+  API_REQUEST_STAGE_REQUESTING = 1;
+  API_REQUEST_STAGE_RESPONDING = 2;
+  API_REQUEST_STAGE_THINKING = 3;
 }
 
 // A SetPermissionMode the CLI accepted. Emitted once per accepted SetPermissionMode, after the CLI
@@ -2331,6 +2366,8 @@ message SessionEvent {
     ClientToolCallSettled client_tool_call_settled = 51;
     // Capability 'cli_mode_reports'.
     CliModeReported cli_mode_reported = 60;
+    // Capability 'api_request_progress'.
+    ApiRequestProgress api_request_progress = 70;
   }
 
   // 27-29 are not used (29 was once held for a planning-state event; plan mode's moves are reported by

@@ -8,6 +8,7 @@ import type {
   WorkflowProgress as KernelWorkflowProgress,
 } from '@verdandi/claude-runtime';
 import {
+  ApiRequestStage,
   CliPermissionModeKind,
   ClientToolCallOutcome,
   ConfigurationProfile,
@@ -279,6 +280,8 @@ function sessionNoticeToProto(event: Extract<ClaudeRuntimeEvent, { type: 'sessio
   putValue(out, 'holdState', event.holdState === undefined ? undefined : wireEnum(PeerHoldState, 'PEER_HOLD_STATE', event.holdState));
   putText(out, 'errorKind', event.errorKind, WORD_MAX_CHARS);
   putText(out, 'fallbackScope', event.fallbackScope, WORD_MAX_CHARS);
+  putValue(out, 'noResponseWaitedMs', event.noResponseWaitedMs === undefined ? undefined : toUint64(event.noResponseWaitedMs));
+  putValue(out, 'noResponseRetryWaitMs', event.noResponseRetryWaitMs === undefined ? undefined : toUint64(event.noResponseRetryWaitMs));
   return out;
 }
 
@@ -477,6 +480,14 @@ export function translateEvent(event: ClaudeRuntimeEvent): Partial<SessionEvent>
       };
     case 'cli_mode_reported':
       return { cliModeReported: { permissionMode: cut(event.permissionMode, WORD_MAX_CHARS) } };
+    case 'api_request_progress':
+      return {
+        apiRequestProgress: {
+          turnId: event.turnId,
+          stage: wireEnum(ApiRequestStage, 'API_REQUEST_STAGE', event.stage),
+          ...(event.thinkingTokens === undefined ? {} : { thinkingTokens: toUint64(event.thinkingTokens) }),
+        },
+      };
     case 'permission_mode_changed':
       return {
         permissionModeChanged: {
@@ -622,6 +633,7 @@ export function extractTurnId(event: ClaudeRuntimeEvent): string | undefined {
     case 'user_message_delivered':
     case 'turn_cause_updated':
     case 'cli_cycle_started':
+    case 'api_request_progress':
       return event.turnId;
     default:
       // Includes `resume_outcome` deliberately: a resume verdict belongs to the session, not to any

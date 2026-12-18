@@ -13,6 +13,10 @@ const notice = (kind: string, fields: Record<string, unknown> = {}) => [{ type: 
 const cases: [string, Record<string, unknown>, unknown][] = [
   ['API retry has all scalars and no content', system('api_retry', { attempt: 2, max_retries: 3, retry_delay_ms: 1000, error_status: 429, error: 'rate_limit', content: 'ignored' }), notice('api_retry', { attempt: 2, maxRetries: 3, retryDelayMs: 1000, errorStatus: 429, errorKind: 'rate_limit' })],
   ['null error status is absent', system('api_retry', { error_status: null }), notice('api_retry')],
+  ['API retry after no response within the first-byte window', system('api_retry', { attempt: 1, max_retries: 1, retry_delay_ms: 604, error_status: null, error: 'unknown', no_response: { waited_ms: 181000, retry_wait_ms: 599000 } }), notice('api_retry', { attempt: 1, maxRetries: 1, retryDelayMs: 604, errorKind: 'unknown', noResponseWaitedMs: 181000, noResponseRetryWaitMs: 599000 })],
+  ['API retry with a null no_response has none', system('api_retry', { attempt: 1, no_response: null }), notice('api_retry', { attempt: 1 })],
+  ['API retry with a malformed no_response drops it', system('api_retry', { attempt: 1, no_response: 'soon' }), notice('api_retry', { attempt: 1 })],
+  ['API retry with a malformed wait keeps the other', system('api_retry', { attempt: 1, no_response: { waited_ms: '181000', retry_wait_ms: 599000 } }), notice('api_retry', { attempt: 1, noResponseRetryWaitMs: 599000 })],
   ['rate limit seconds (hand-built C13b substitute; recording emitted no rate limit frame)', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', resetsAt: 1800000000, utilization: 0.8 } }, notice('rate_limit', { rateStatus: 'allowed_warning', resetsAtMs: 1800000000000, utilization: 0.8 })],
   ['rate limit milliseconds', { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1800000000000, utilization: 1 } }, notice('rate_limit', { rateStatus: 'rejected', resetsAtMs: 1800000000000, utilization: 1 })],
   ['allowed rate limit', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }, notice('rate_limit', { rateStatus: 'allowed' })],
@@ -72,6 +76,21 @@ test('malformed optional fields are dropped and counted once without failing the
   assert.deepEqual(diagnostics, ['dropped 4 malformed session notice fields']);
   assert.deepEqual(translate({ type: 'conversation_reset', new_conversation_id: 'new', trigger: 5 }), [{ type: 'conversation_reset', newConversationId: 'new' }]);
   assert.deepEqual(translate({ type: 'rate_limit_event', rate_limit_info: { status: 'new', resetsAt: 'bad', utilization: NaN } }), notice('rate_limit'));
+  const waitDiagnostics: string[] = [];
+  assert.deepEqual(
+    sessionNoticeOf(system('api_retry', { attempt: 1, no_response: { waited_ms: -1, retry_wait_ms: Number.MAX_SAFE_INTEGER + 1 } }), line => waitDiagnostics.push(line)),
+    notice('api_retry', { attempt: 1 }),
+  );
+  assert.deepEqual(
+    sessionNoticeOf(system('api_retry', { attempt: 1, no_response: { waited_ms: 1e20, retry_wait_ms: -500 } }), line => waitDiagnostics.push(line)),
+    notice('api_retry', { attempt: 1 }),
+  );
+  assert.deepEqual(waitDiagnostics, ['dropped 2 malformed session notice fields', 'dropped 2 malformed session notice fields']);
+  assert.deepEqual(
+    sessionNoticeOf(system('api_retry', { attempt: 1, no_response: { waited_ms: 0, retry_wait_ms: Number.MAX_SAFE_INTEGER } }), line => waitDiagnostics.push(line)),
+    notice('api_retry', { attempt: 1, noResponseWaitedMs: 0, noResponseRetryWaitMs: Number.MAX_SAFE_INTEGER }),
+  );
+  assert.equal(waitDiagnostics.length, 2);
 });
 
 const replayKinds: Record<string, string[]> = {

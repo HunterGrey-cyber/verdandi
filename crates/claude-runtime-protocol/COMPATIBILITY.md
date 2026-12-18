@@ -104,12 +104,54 @@ says when a sidecar lists it. The order is the handshake's order.
 | `text_block_start` | 25 | no | always | `TextDelta.starts_block`: true on the first delta of each text content block (every delta under `STREAMING_MODE_COMPLETE`; under `STREAMING_MODE_PARTIAL` the first delta at a block index the message has not produced text under). False on a block's later deltas and when the provider gave no index, so false never splits a block. Two text blocks of one message, with the same `message_id`, are told apart by it; what goes between them is the host's choice |
 | `plan_mode_v1` | 26 | no | always | Plan approval as a typed interaction, `CreateSession.client_interactions.plan_mode`, and `SetPlanning` (see "Plan mode") |
 | `turn_content_v1` | 26 | no | always | Image content on `SendTurn`, within the handshake's `turn_content_limits` (see "Image content (`turn_content_v1`)") |
+| `api_request_progress` | 27 | no | always | The `ApiRequestProgress` event (main thread on a `STREAMING_MODE_PARTIAL` session only, never without partial streaming: `REQUESTING` from `system/status: requesting`, `RESPONDING` from `message_start` or a non-thinking `content_block_start`, `THINKING` on thinking-block start and each time the block's running sum of `estimated_tokens` crosses a multiple of 1000 from block start to stop; `RESPONDING` and tokenless `THINKING` only when the stage changes within one attempt, with `api_retry` and `result` starting anew and no `REQUESTING` on a retry after `api_retry`) and `SessionNotice.no_response_waited_ms` / `.no_response_retry_wait_ms` on `API_RETRY` notices (see "Protocol 3.27") |
 | `executable_host_cli` | 1 | no | always | This build can spawn the `claude` installed on the machine (`ClaudeHostPolicy.executable = HOST_CLI`) |
 | `executable_sdk_bundled` | 1 | no | only in a build that can run the SDK's own CLI (a checkout; not the packaged single-file build) | `ClaudeHostPolicy.executable = SDK_BUNDLED` |
 
 What each minor added, by date, is the `minors` array in `capabilities.json`. Minors 1 to 12 were assigned
 on 2026-09-30, one per additive feature in the order it landed, from the history; until then the handshake
 reported a literal 0 for all of them. Protocol 3.12 is the wire Eitri 0.2.0 was built against.
+
+## Protocol 3.27
+
+Minor 27 adds `api_request_progress`: where the main thread's current API request stands, and the
+first-byte wait the CLI reports on an `API_RETRY` notice when an attempt received no response headers.
+
+**Wire.**
+
+| Where | What | Number | Capability |
+|---|---|---|---|
+| `SessionEvent` arm | `ApiRequestProgress` (`turn_id`, `stage` of enum `ApiRequestStage`: `REQUESTING`, `RESPONDING`, `THINKING`, optional `thinking_tokens`) | 70 | `api_request_progress` |
+| `SessionNotice` | optional `no_response_waited_ms`, optional `no_response_retry_wait_ms` (`API_RETRY` only) | 20, 21 | `api_request_progress` |
+
+**Stages and partial streaming.** Main thread only; a subagent's requests are not reported. Stages are
+emitted only on a session created with partial streaming (`STREAMING_MODE_PARTIAL`); a session without
+partial streaming emits no `ApiRequestProgress` stage at all (without stream events, `REQUESTING` would
+never be followed by `RESPONDING`, so a host would read "the API has not answered" for the whole
+response). Each stage reports a frame the CLI sent, never inferred from silence: `REQUESTING` from
+`system/status: requesting` (always reported, starting a new attempt; the existing `ProviderNotice` is
+still emitted ahead of it; the CLI sends no `requesting` frame for a retry after `system/api_retry`,
+where the `API_RETRY` notice marks the next attempt), `RESPONDING` from `message_start` or a
+non-thinking `content_block_start`, and `THINKING` from a `thinking` or `redacted_thinking`
+`content_block_start` and each time the block's running sum of `thinking_delta.estimated_tokens` crosses
+a multiple of 1000 (estimates count inside a thinking block, from its start to its stop —
+`content_block_stop` or `message_stop` — ignoring any estimate that would carry the sum past
+`Number.MAX_SAFE_INTEGER`). Stage memory covers one attempt: `RESPONDING` and `THINKING` without
+`thinking_tokens` are reported only when the stage differs from the last one reported in the current
+attempt, and both a retry attempt (`system/api_retry`) and a new turn (`result`) clear the stage memory
+and thinking state so they start anew.
+
+**Turn attribution.** `ApiRequestProgress` carries the open turn's id (on the message and the envelope).
+With no turn open, `system/status: requesting` opens a `CLI` turn first so `TurnStarted` precedes the
+`ProviderNotice` and `ApiRequestProgress`, which carries the new turn's id. A CLI cycle run ahead of an
+open client turn's queued message carries the open client turn's id until `CliCycleStarted`.
+
+**No opt-in and older hosts.** Sent to every host with no opt-in: the handshake cannot tell a host that
+reads `api_request_progress` from one that does not. An older host silently drops `SessionEvent` arm 70
+(recorded in Eitri 0.2.0's `ALLOWED_UNDECODABLE_EVENT_ARMS`) and ignores `SessionNotice` fields 20 and 21
+as unknown protobuf fields; the `ProviderNotice`, text and tool events, permissions and `TurnCompleted`
+are unchanged. A sidecar older than 3.27 does not advertise `api_request_progress` and sends none of
+these fields.
 
 ## Protocol 3.26
 
@@ -546,8 +588,9 @@ of every query's history), `TaskEvent` (33), `SessionNotice` (34) and `Conversat
 
 Nothing fail-closed (a denial, a kill, a downgrade, a refusal) is reported only in these arms: permissions
 are decided by the sidecar and reach the client as `PermissionRequested`/`PermissionResolved`. The
-frozen-client suite lists arms 30 to 35 in `ALLOWED_UNDECODABLE_EVENT_ARMS`, each with its reason; any
-other arm an old client cannot decode fails it. `InteractionRequested` and `InteractionResolved` (40, 41)
+frozen-client suite lists arms 30 to 35 and arm 70 (`ApiRequestProgress`, added in 3.27) in
+`ALLOWED_UNDECODABLE_EVENT_ARMS`, each with its reason; any other arm an old client cannot decode fails
+it. `InteractionRequested` and `InteractionResolved` (40, 41)
 reach only a session that asked for questions, which an old client cannot do.
 
 ### Structured questions (`structured_questions_v1`)
@@ -955,8 +998,9 @@ type's name and whose subtype is absent. A host must treat the kind space as ope
 
 ## Session notices and reset
 
-`SessionNotice` maps `system/api_retry` (attempt, max retries, delay, optional error status and
-error kind), `rate_limit_event` (status, reset time, utilization), `system/model_refusal_fallback`
+`SessionNotice` maps `system/api_retry` (attempt, max retries, delay, optional error status,
+error kind, and optional `no_response` first-byte wait `no_response_waited_ms` and
+`no_response_retry_wait_ms`), `rate_limit_event` (status, reset time, utilization), `system/model_refusal_fallback`
 and the defensively read `system/model_fallback` (original/fallback model, scope, content),
 `system/model_refusal_no_fallback` (warning, original model, content), `system/status` only when
 compacting, `system/compact_boundary` (pre/post tokens and trigger), `system/informational`
@@ -1021,11 +1065,11 @@ from the tag's own `runtime.proto` (the same wire as every commit after it until
 13 to 23 carry no mark (each was followed by another minor before any release). Minor 25 is released:
 `claude-sidecar-v0.4.0` shipped protocol 3.25 (`text_block_start`), with its mark and fingerprint written in the
 release commit. Minor 26 is released: `claude-sidecar-v0.5.0` shipped protocol 3.26 (`plan_mode_v1`,
-`turn_content_v1`), with its mark and fingerprint written in the release commit, so the live proto is pinned by
-minor 26's fingerprint and the next wire change starts minor 27.
-The unmerged branch `feat/2026-11-06-turn-scoped-interrupt` also wrote a minor-25 entry
+`turn_content_v1`), with its mark and fingerprint written in the release commit. Minor 27 is released:
+`claude-sidecar-v0.6.0` shipped protocol 3.27 (`api_request_progress`), with its mark and fingerprint written in the
+release commit, so the live proto is pinned by minor 27's fingerprint and the next wire change starts minor 28. The unmerged branch `feat/2026-11-06-turn-scoped-interrupt` also wrote a minor-25 entry
 (`turn_scoped_interrupt`); it was to take minor 26 when next worked on, and since 26 went to
-plan approval and image content and was released first, it takes minor 27. What a client built
+plan approval and image content and 27 went to `api_request_progress`, it takes the next free minor. What a client built
 against a later minor relies on (Eitri's main branch sends 3.14's
 `cli_permission_mode` and `defer`; its `release/v0.3` branch also sends 3.21's `system_prompt_preset`,
 field 10, when the `system_prompt_preset` capability is offered, until that branch is merged forward

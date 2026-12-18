@@ -129,9 +129,10 @@ test('a cycle ahead of the message, with lifecycle: a cycle the CLI runs first i
   const events = await drain(session);
   assert.deepEqual(
     events.filter((event) => event.type !== 'session_ready' && event.type !== 'provider_notice').map((event) => event.type),
-    ['turn_started', 'cli_cycle_started', 'text_delta', 'user_message_delivered', 'text_delta', 'turn_completed'],
+    ['turn_started', 'api_request_progress', 'cli_cycle_started', 'text_delta', 'user_message_delivered', 'text_delta', 'turn_completed'],
   );
   assert.deepEqual(ofType(events, 'turn_started'), [{ type: 'turn_started', turnId, origin: 'client' }]);
+  assert.deepEqual(ofType(events, 'api_request_progress'), [{ type: 'api_request_progress', turnId, stage: 'requesting' }]);
   assert.deepEqual(ofType(events, 'cli_cycle_started'), [
     { type: 'cli_cycle_started', turnId, cause: { kind: 'task', taskId: 'b1', taskKind: 'shell', taskStatus: 'completed', description: 'sleep 2', summary: 'done' } },
   ]);

@@ -18,6 +18,12 @@ export function sessionNoticeOf(raw: Raw, diagnostic?: (line: string) => void): 
     if (typeof value === 'number' && Number.isFinite(value)) return value;
     dropped++; return undefined;
   };
+  const nonNegative = (value: unknown): number | undefined => {
+    const n = number(value);
+    if (n === undefined) return undefined;
+    if (n >= 0 && n <= Number.MAX_SAFE_INTEGER) return n;
+    dropped++; return undefined;
+  };
   const fields = <T extends object>(values: T): T => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined)) as T;
   const finish = (event: ClaudeRuntimeEvent): ClaudeRuntimeEvent[] => {
     if (dropped) diagnostic?.(`dropped ${dropped} malformed session notice fields`);
@@ -50,8 +56,13 @@ export function sessionNoticeOf(raw: Raw, diagnostic?: (line: string) => void): 
   }
   if (raw.type !== 'system') return undefined;
   switch (raw.subtype) {
-    case 'api_retry':
-      return notice({ kind: 'api_retry', ...fields({ attempt: number(raw.attempt), maxRetries: number(raw.max_retries), retryDelayMs: number(raw.retry_delay_ms), errorStatus: number(raw.error_status), errorKind: string(raw.error) }) });
+    case 'api_retry': {
+      // Present only when the attempt got no response headers within the CLI's first-byte window.
+      const noResponse = raw.no_response === undefined || raw.no_response === null ? undefined : record(raw.no_response);
+      if (raw.no_response !== undefined && raw.no_response !== null && noResponse === undefined) dropped++;
+      return notice({ kind: 'api_retry', ...fields({ attempt: number(raw.attempt), maxRetries: number(raw.max_retries), retryDelayMs: number(raw.retry_delay_ms), errorStatus: number(raw.error_status), errorKind: string(raw.error),
+        noResponseWaitedMs: nonNegative(noResponse?.waited_ms), noResponseRetryWaitMs: nonNegative(noResponse?.retry_wait_ms) }) });
+    }
     case 'model_refusal_fallback':
     case 'model_fallback':
       return notice({ kind: 'model_fallback', ...fields({ fromModel: string(raw.original_model), toModel: string(raw.fallback_model), fallbackScope: string(raw.scope) ?? 'session', content: string(raw.content) }) });

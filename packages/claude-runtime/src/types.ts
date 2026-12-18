@@ -399,6 +399,11 @@ export type ClaudeRuntimeEvent =
    * every complete block, and a streamed delta at a block index its message has not produced text under. */
   | { type: 'text_delta'; turnId: string; text: string; messageId?: string; parentToolUseId?: string; startsBlock?: boolean }
   | { type: 'thinking_delta'; turnId: string; text: string; messageId?: string; parentToolUseId?: string }
+  /** Where the main thread's API request stands (see ApiRequestProgress in the proto): the CLI sent one
+   * (`requesting`), the API answered or moved on from thinking (`responding`), or a thinking block
+   * started or reported its running token estimate (`thinking`, with `thinkingTokens` when the CLI
+   * gave one). Only on a partially streaming session; never for a subagent. */
+  | { type: 'api_request_progress'; turnId: string; stage: ApiRequestStage; thinkingTokens?: number }
   /** `parentToolUseId` on this and the next three events names the Agent tool call a subagent's frame
    * belongs under; absent for the main thread. */
   | { type: 'tool_call_started'; turnId: string; toolUseId: string; name: string; input: unknown; parentToolUseId?: string }
@@ -654,6 +659,8 @@ export type SessionNoticeKind =
   | 'notification'
   | 'peer_hold';
 
+export type ApiRequestStage = 'requesting' | 'responding' | 'thinking';
+
 export type NoticeLevel = 'info' | 'notice' | 'suggestion' | 'warning';
 
 export type RateLimitStatus = 'allowed' | 'allowed_warning' | 'rejected';
@@ -684,6 +691,11 @@ export type SessionNoticePayload = {
   errorKind?: string;
   /** A model refusal's fallback scope, `session` or `local`; absent means `session`. */
   fallbackScope?: string;
+  /** `api_retry` only: the failed attempt got no response headers within the CLI's first-byte window and
+   * waited this long, in milliseconds. */
+  noResponseWaitedMs?: number;
+  /** With `noResponseWaitedMs`: how long the retry waits for headers, in milliseconds. */
+  noResponseRetryWaitMs?: number;
 };
 
 export type InteractionQuestionOption = { label: string; description: string; preview?: string };
