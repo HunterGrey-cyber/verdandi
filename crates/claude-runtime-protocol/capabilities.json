@@ -1,6 +1,6 @@
 {
   "//": "The one source for the protocol numbers, the capability strings and the permission-mode strings. Read by crates/claude-runtime-protocol/build.rs (Rust constants) and by apps/claude-sidecar/scripts/generateProtocolConstants.mjs (TypeScript constants); tests on both sides fail if either drifts from this file. Rules and the meaning of each field: COMPATIBILITY.md next to this file.",
-  "protocol": {"major": 3, "minor": 27},
+  "protocol": {"major": 3, "minor": 28},
   "capabilities": [
     {"name": "handshake", "since_minor": 0, "baseline": true},
     {"name": "create_session", "since_minor": 0, "baseline": true},
@@ -65,6 +65,8 @@
     {"name": "plan_mode_v1", "since_minor": 26},
     {"name": "turn_content_v1", "since_minor": 26},
     {"name": "api_request_progress", "since_minor": 27},
+    {"name": "context_usage_v1", "since_minor": 28},
+    {"name": "rate_limit_window_v1", "since_minor": 28},
     {"name": "executable_host_cli", "since_minor": 1},
     {"name": "executable_sdk_bundled", "since_minor": 1, "when": "sdk_bundled"}
   ],
@@ -273,6 +275,10 @@
       "verdandi.claude.runtime.v1.SessionEvent: new field optional .verdandi.claude.runtime.v1.ApiRequestProgress api_request_progress = 70 (oneof event)",
       "new message verdandi.claude.runtime.v1.ApiRequestProgress",
       "new enum verdandi.claude.runtime.v1.ApiRequestStage"
+    ]},
+    {"minor": 28, "date": "2026-12-18", "released": "claude-sidecar-v0.7.0", "wire_fingerprint": "a8610d3a475a8343ba2e4af97d38b0802d2bac0d4b11685b5be49df34fd9eac5", "summary": "How full the main thread's context is (context_usage_v1): the ContextUsage event, the latest main-thread request's prompt size with the model's context window once a result has named it; and which usage window a rate-limit report is about (rate_limit_window_v1): SessionNotice.limit_window_minutes on RATE_LIMIT notices.", "wire_additions": [
+      "verdandi.claude.runtime.v1.SessionEvent: new field optional .verdandi.claude.runtime.v1.ContextUsage context_usage = 71 (oneof event)",
+      "new message verdandi.claude.runtime.v1.ContextUsage"
     ]}
   ]
 }

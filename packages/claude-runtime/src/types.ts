@@ -404,6 +404,10 @@ export type ClaudeRuntimeEvent =
    * started or reported its running token estimate (`thinking`, with `thinkingTokens` when the CLI
    * gave one). Only on a partially streaming session; never for a subagent. */
   | { type: 'api_request_progress'; turnId: string; stage: ApiRequestStage; thinkingTokens?: number }
+  /** How full the main thread's context is as of its latest API request or compaction (see ContextUsage in the proto):
+   * that request's prompt size (`usedTokens`: uncached input plus cache writes and reads) and, once a
+   * result has named it for the request's model, the model's context window. Never for a subagent. */
+  | { type: 'context_usage'; turnId: string; usedTokens: number; windowTokens?: number }
   /** `parentToolUseId` on this and the next three events names the Agent tool call a subagent's frame
    * belongs under; absent for the main thread. */
   | { type: 'tool_call_started'; turnId: string; toolUseId: string; name: string; input: unknown; parentToolUseId?: string }
@@ -696,6 +700,9 @@ export type SessionNoticePayload = {
   noResponseWaitedMs?: number;
   /** With `noResponseWaitedMs`: how long the retry waits for headers, in milliseconds. */
   noResponseRetryWaitMs?: number;
+  /** `rate_limit` only: the length of the usage window the report is about, in minutes (five hours 300,
+   * seven days 10080); absent when the CLI named no window or one without a fixed length (overage). */
+  limitWindowMinutes?: number;
 };
 
 export type InteractionQuestionOption = { label: string; description: string; preview?: string };

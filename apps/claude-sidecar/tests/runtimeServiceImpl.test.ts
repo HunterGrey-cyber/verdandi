@@ -692,6 +692,8 @@ test('the advertised capability list is exactly this, in this order', async () =
     'plan_mode_v1',
     'turn_content_v1',
     'api_request_progress',
+    'context_usage_v1',
+    'rate_limit_window_v1',
     'executable_host_cli',
     'executable_sdk_bundled',
   ]);

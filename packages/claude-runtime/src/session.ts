@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { hasParent, translateMessage, turnFrameOf, type TranslationContext } from './eventTranslation.js';
 import { TurnTracker, type ResultFacts, type TrackerStep } from './turnTracker.js';
 import { ApiRequestProgressReader } from './apiRequestProgress.js';
+import { ContextUsageReader } from './contextUsage.js';
 import { BackgroundTasks } from './backgroundTasks.js';
 import type { AccountIdentity, AppliedSettings, ClaudeHostPolicy, ClaudeRuntimeEvent, ClaudeSessionConfig, ClientInteractions, EffectiveSessionOptions, EffectiveToolOptions, PermissionOutcome, SendTurnOptions as TextSendTurnOptions, SessionCloseReason, SlashCommandInfo, SteerDropReason, SteerTurnOptions, TaskOutputResult, TurnOutcome, ModelOption } from './types.js';
 import type { EffortLevel, ModelInfo, PermissionMode as SdkPermissionMode } from '@anthropic-ai/claude-agent-sdk';
@@ -1003,6 +1004,8 @@ export class ClaudeRuntimeSession {
   private readonly streamMessageIds = new Map<string, string>();
   /** Where the main thread's API request stands; see `ApiRequestProgressReader`. */
   private readonly apiRequestProgress = new ApiRequestProgressReader();
+  /** How full the main thread's context is; see `ContextUsageReader`. */
+  private readonly contextUsage = new ContextUsageReader();
   /** The block index of the last text block that streamed a delta, per stream like `streamMessageIds`,
    * cleared at each `message_start`. See TranslationContext.streamTextBlockIndex. */
   private readonly streamTextBlockIndexes = new Map<string, number | null>();
@@ -1445,7 +1448,21 @@ export class ClaudeRuntimeSession {
     if (dropped > 0) this.onDiagnostic(`dropped ${dropped} malformed cause entries`);
     if (message.type === 'result' && frame.kind === 'result') {
       if (this.partialStreaming) this.apiRequestProgress.read(raw);
-      return this.translateResult(message, frame);
+      const open = this.currentTurnId;
+      const context = this.contextUsage.fromResult(raw);
+      const completed = this.translateResult(message, frame);
+      if (context === undefined) return completed;
+      // Just ahead of the TurnCompleted the result produces (after any TurnStarted the tracker opened for
+      // it), on that turn, so a host has the gauge when the turn completes. A result that completes no
+      // turn reports on the turn still open after it; with none open, nothing is sent and the next
+      // request reports instead.
+      const at = completed.findIndex((event) => event.type === 'turn_completed');
+      const closed = completed[at];
+      const turnId = closed?.type === 'turn_completed' ? closed.turnId : this.turnInProgress ? this.currentTurnId ?? open : undefined;
+      if (turnId === undefined) return completed;
+      this.contextUsage.sent(context);
+      const event: ClaudeRuntimeEvent = { type: 'context_usage', turnId, ...context };
+      return at === -1 ? [...completed, event] : [...completed.slice(0, at), event, ...completed.slice(at)];
     }
     const lifecycle = child ? undefined : this.lifecycleFrame(message);
     if (lifecycle !== undefined) {
@@ -1516,6 +1533,19 @@ export class ClaudeRuntimeSession {
       const progress = this.apiRequestProgress.read(raw);
       if (progress !== undefined) events.push({ type: 'api_request_progress', turnId: this.currentTurnId ?? '', ...progress });
     }
+    if (!child) {
+      // A request's usage arrives on its response's message_start (partial streaming; also when the
+      // response is interrupted before its first complete block) and on each complete assistant message.
+      const stream = message.type === 'stream_event' ? (raw.event as { type?: unknown; message?: unknown } | undefined) : undefined;
+      const context = message.type === 'assistant' ? this.contextUsage.fromMessage(raw.message)
+        : stream?.type === 'message_start' ? this.contextUsage.fromMessage(stream.message)
+        : message.type === 'system' && raw.subtype === 'compact_boundary' ? this.contextUsage.fromCompaction(raw)
+        : undefined;
+      if (context !== undefined && this.currentTurnId !== undefined) {
+        this.contextUsage.sent(context);
+        events.push({ type: 'context_usage', turnId: this.currentTurnId, ...context });
+      }
+    }
     if (!child && message.type === 'system' && raw.subtype === 'status' && typeof raw.permissionMode === 'string' && raw.permissionMode !== '') {
       this.cliModeEvidence.fromReport(raw.permissionMode);
       if (raw.permissionMode !== this.lastCliMode) {
@@ -1524,7 +1554,10 @@ export class ClaudeRuntimeSession {
       }
     }
     for (const event of events) {
-      if (event.type === 'conversation_reset') this.resetConversationId = event.newConversationId;
+      if (event.type === 'conversation_reset') {
+        this.resetConversationId = event.newConversationId;
+        this.contextUsage.reset();
+      }
       if (event.type === 'session_ready') {
         this.lastCliMode = event.permissionMode;
         this.cliModeEvidence.fromReport(event.permissionMode);
@@ -2205,7 +2238,10 @@ export class ClaudeRuntimeSession {
     if (model === '' || model.length > MODEL_ID_MAX_CHARS || /[\s\p{Cc}]/u.test(model)) {
       return Promise.reject(new SessionSettingsError('refused', 'a model id is one word of at most 256 characters'));
     }
-    return this.changeSettings(() => this.rawQuery.setModel(model));
+    return this.changeSettings(async () => {
+      await this.rawQuery.setModel(model);
+      this.contextUsage.forgetWindows();
+    });
   }
 
   /** The models the CLI offers, and what it says it will use. */

@@ -247,6 +247,7 @@ test('session_notice: every field set, and only kind and level', () => {
     fallbackScope: 'local',
     noResponseWaitedMs: undefined,
     noResponseRetryWaitMs: undefined,
+    limitWindowMinutes: undefined,
   });
   const bare = assertGolden('session_notice bare', { type: 'session_notice', kind: 'compacting', level: 'info' }, '0a01731007180992020408051001').sessionNotice!;
   assert.equal(bare.kind, SessionNoticeKind.SESSION_NOTICE_KIND_COMPACTING);
@@ -556,6 +557,20 @@ test('api_request_progress: each stage, the thinking estimate, and the turn id o
   }
   assert.equal(wire({ type: 'api_request_progress', turnId: 'T', stage: 'thinking', thinkingTokens: 4200 }).decoded.apiRequestProgress!.thinkingTokens, 4200n);
   assert.equal(extractTurnId({ type: 'api_request_progress', turnId: 'T', stage: 'requesting' }), 'T');
+});
+
+test('context_usage: used tokens, the window when known, and the turn id on the envelope', () => {
+  const known = wire({ type: 'context_usage', turnId: 'T', usedTokens: 17223, windowTokens: 1000000 }).decoded.contextUsage!;
+  assert.equal(known.turnId, 'T');
+  assert.equal(known.usedTokens, 17223n);
+  assert.equal(known.windowTokens, 1000000n);
+  assert.equal(wire({ type: 'context_usage', turnId: 'T', usedTokens: 5 }).decoded.contextUsage!.windowTokens, undefined, 'an unknown window stays absent');
+  assert.equal(extractTurnId({ type: 'context_usage', turnId: 'T', usedTokens: 5 }), 'T');
+});
+
+test('session_notice: a rate limit\'s window travels as minutes, absent when unstated', () => {
+  assert.equal(wire({ type: 'session_notice', kind: 'rate_limit', level: 'notice', rateStatus: 'rejected', limitWindowMinutes: 10080 }).decoded.sessionNotice!.limitWindowMinutes, 10080);
+  assert.equal(wire({ type: 'session_notice', kind: 'rate_limit', level: 'notice', rateStatus: 'rejected' }).decoded.sessionNotice!.limitWindowMinutes, undefined);
 });
 
 test('session_notice: the first-byte wait of an api_retry travels as two fields, absent when unstated', () => {

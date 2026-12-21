@@ -823,7 +823,7 @@ test('the silent-event rule: an event arm outside Eitri 0.2.0\'s proto (or no ar
   assert.deepEqual(undecodableArms(futureArm), [23]);
   assert.deepEqual(undecodableArms(futureArm, new Map([[23, { name: 'PermissionAutoDenied', reason: 'written reason' }]])), []);
   assert.deepEqual(undecodableArms(old.SessionEvent.encode(old.SessionEvent.fromPartial({ sessionId: 'S', sequence: 3n })).finish()), [0], 'an event with no arm at all is reported too');
-  assert.deepEqual([...ALLOWED_UNDECODABLE_EVENT_ARMS.keys()], [30, 31, 32, 33, 34, 35, 70], 'an entry needs a written reason; see eitri.ts');
+  assert.deepEqual([...ALLOWED_UNDECODABLE_EVENT_ARMS.keys()], [30, 31, 32, 33, 34, 35, 70, 71], 'an entry needs a written reason; see eitri.ts');
   for (const [arm, entry] of ALLOWED_UNDECODABLE_EVENT_ARMS) {
     assert.ok(entry.reason.length > 200, `arm ${arm} needs its reason written out`);
   }
@@ -833,7 +833,7 @@ test('the silent-event rule: an event arm outside Eitri 0.2.0\'s proto (or no ar
     const tag = (field << 3) | 2;
     return Uint8Array.from([...old.SessionEvent.encode(old.SessionEvent.fromPartial({ sessionId: 'S', sequence })).finish(), (tag & 0x7f) | 0x80, tag >> 7, 0x00]);
   };
-  for (const arm of [30, 31, 32, 33, 34, 35, 70]) assert.deepEqual(undecodableArms(withArm(arm, 4n)), [], `arm ${arm}`);
+  for (const arm of [30, 31, 32, 33, 34, 35, 70, 71]) assert.deepEqual(undecodableArms(withArm(arm, 4n)), [], `arm ${arm}`);
   assert.deepEqual(undecodableArms(withArm(40, 5n)), [40]);
   assert.deepEqual(undecodableArms(withArm(41, 6n)), [41]);
 });

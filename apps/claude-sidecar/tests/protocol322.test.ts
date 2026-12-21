@@ -130,6 +130,8 @@ test('3.22: the new messages carry exactly their fields', () => {
       opt(`${T}PeerHoldState`, 'hold_state', 17), opt('string', 'error_kind', 18), opt('string', 'fallback_scope', 19),
       // 3.27's first-byte wait fields on api_retry.
       opt('uint64', 'no_response_waited_ms', 20), opt('uint64', 'no_response_retry_wait_ms', 21),
+      // 3.28's usage window on rate_limit.
+      opt('uint32', 'limit_window_minutes', 22),
     ],
     ConversationReset: [one('string', 'new_conversation_id', 1), opt('string', 'trigger', 2)],
     StopTaskRequest: [one('string', 'session_id', 1), one('string', 'command_id', 2), one('string', 'task_id', 3)],
@@ -583,7 +585,7 @@ const CAPABILITIES_OF_3_22 = [
 ];
 
 /** Capabilities of later minors: this file holds 3.21's list against the live one, which keeps growing. */
-const CAPABILITIES_AFTER_3_22 = ['client_tools', 'set_model', 'list_models', 'apply_effort', 'session_effort_report', 'cli_mode_reports', 'task_output_range', 'text_block_start', 'plan_mode_v1', 'turn_content_v1', 'api_request_progress'];
+const CAPABILITIES_AFTER_3_22 = ['client_tools', 'set_model', 'list_models', 'apply_effort', 'session_effort_report', 'cli_mode_reports', 'task_output_range', 'text_block_start', 'plan_mode_v1', 'turn_content_v1', 'api_request_progress', 'context_usage_v1', 'rate_limit_window_v1'];
 
 test('3.22: the handshake reports minor 22 or later, and apart from 3.22\'s own capabilities it lists exactly what 3.21 listed', () => {
   assert.ok(PROTOCOL_MINOR >= 22);

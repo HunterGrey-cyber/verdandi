@@ -4,6 +4,19 @@ type Raw = Record<string, unknown>;
 const record = (value: unknown): Raw | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Raw : undefined;
 
+/** The length in minutes of each usage window the CLI names in `rate_limit_info.rateLimitType`. The
+ * per-model seven-day windows (`seven_day_opus`, `seven_day_sonnet`) and the seven-day window that
+ * includes overage report the same 10080 as the all-models seven-day one. `overage` (pay-as-you-go
+ * credit) has no fixed window, and a type not listed here reports none: a missing window is honest, a
+ * guessed one is not. No prototype, so a provider string such as `constructor` finds nothing. */
+const LIMIT_WINDOW_MINUTES: Readonly<Record<string, number>> = Object.assign(Object.create(null) as Record<string, number>, {
+  five_hour: 300,
+  seven_day: 10080,
+  seven_day_opus: 10080,
+  seven_day_sonnet: 10080,
+  seven_day_overage_included: 10080,
+});
+
 /** Only the CLI's text and explicitly named scalars cross this boundary. Unknown fields, including
  * retracted message ids, cannot become part of the event by object spreading. */
 export function sessionNoticeOf(raw: Raw, diagnostic?: (line: string) => void): ClaudeRuntimeEvent[] | undefined {
@@ -52,7 +65,10 @@ export function sessionNoticeOf(raw: Raw, diagnostic?: (line: string) => void): 
     if (status !== undefined && rateStatus === undefined) dropped++;
     const resetsAt = number(info?.resetsAt);
     // Older CLI timestamps have no declared unit; epoch seconds and milliseconds are disjoint here.
-    return notice({ kind: 'rate_limit', ...fields({ rateStatus, resetsAtMs: resetsAt === undefined ? undefined : resetsAt < 1e11 ? resetsAt * 1000 : resetsAt, utilization: number(info?.utilization) }) });
+    const limitType = info?.rateLimitType;
+    if (limitType !== undefined && limitType !== null && typeof limitType !== 'string') dropped++;
+    return notice({ kind: 'rate_limit', ...fields({ rateStatus, resetsAtMs: resetsAt === undefined ? undefined : resetsAt < 1e11 ? resetsAt * 1000 : resetsAt, utilization: number(info?.utilization),
+      limitWindowMinutes: typeof limitType === 'string' ? LIMIT_WINDOW_MINUTES[limitType] : undefined }) });
   }
   if (raw.type !== 'system') return undefined;
   switch (raw.subtype) {

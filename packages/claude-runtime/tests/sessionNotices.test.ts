@@ -20,6 +20,13 @@ const cases: [string, Record<string, unknown>, unknown][] = [
   ['rate limit seconds (hand-built C13b substitute; recording emitted no rate limit frame)', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', resetsAt: 1800000000, utilization: 0.8 } }, notice('rate_limit', { rateStatus: 'allowed_warning', resetsAtMs: 1800000000000, utilization: 0.8 })],
   ['rate limit milliseconds', { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1800000000000, utilization: 1 } }, notice('rate_limit', { rateStatus: 'rejected', resetsAtMs: 1800000000000, utilization: 1 })],
   ['allowed rate limit', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }, notice('rate_limit', { rateStatus: 'allowed' })],
+  ['rate limit five-hour window', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.9 } }, notice('rate_limit', { rateStatus: 'allowed_warning', utilization: 0.9, limitWindowMinutes: 300 })],
+  ['rate limit seven-day window', { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day' } }, notice('rate_limit', { rateStatus: 'rejected', limitWindowMinutes: 10080 })],
+  ['rate limit seven-day Opus window', { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day_opus' } }, notice('rate_limit', { rateStatus: 'rejected', limitWindowMinutes: 10080 })],
+  ['rate limit seven-day Sonnet window', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day_sonnet' } }, notice('rate_limit', { rateStatus: 'allowed', limitWindowMinutes: 10080 })],
+  ['rate limit seven-day window with overage', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day_overage_included' } }, notice('rate_limit', { rateStatus: 'allowed', limitWindowMinutes: 10080 })],
+  ['rate limit overage has no window', { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'overage', overageStatus: 'rejected' } }, notice('rate_limit', { rateStatus: 'rejected' })],
+  ['rate limit unknown window type has no window', { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'constructor' } }, notice('rate_limit', { rateStatus: 'allowed' })],
   ['refusal', system('model_refusal_no_fallback', { original_model: 'a', content: 'CLI refusal' }), notice('model_refusal', { level: 'warning', fromModel: 'a', content: 'CLI refusal' })],
   ['compacting', system('status', { status: 'compacting' }), notice('compacting')],
   ['compact boundary', system('compact_boundary', { compact_metadata: { pre_tokens: 100, post_tokens: 20, trigger: 'manual' } }), notice('compact_boundary', { preTokens: 100, postTokens: 20, trigger: 'manual' })],
@@ -76,6 +83,9 @@ test('malformed optional fields are dropped and counted once without failing the
   assert.deepEqual(diagnostics, ['dropped 4 malformed session notice fields']);
   assert.deepEqual(translate({ type: 'conversation_reset', new_conversation_id: 'new', trigger: 5 }), [{ type: 'conversation_reset', newConversationId: 'new' }]);
   assert.deepEqual(translate({ type: 'rate_limit_event', rate_limit_info: { status: 'new', resetsAt: 'bad', utilization: NaN } }), notice('rate_limit'));
+  const windowDiagnostics: string[] = [];
+  assert.deepEqual(sessionNoticeOf({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 5 } }, line => windowDiagnostics.push(line)), notice('rate_limit', { rateStatus: 'allowed' }));
+  assert.deepEqual(windowDiagnostics, ['dropped 1 malformed session notice fields']);
   const waitDiagnostics: string[] = [];
   assert.deepEqual(
     sessionNoticeOf(system('api_retry', { attempt: 1, no_response: { waited_ms: -1, retry_wait_ms: Number.MAX_SAFE_INTEGER + 1 } }), line => waitDiagnostics.push(line)),

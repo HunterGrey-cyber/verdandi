@@ -164,6 +164,19 @@ export const ALLOWED_UNDECODABLE_EVENT_ARMS: ReadonlyMap<number, { name: string;
         'errors); nothing fail-closed is reported only here.',
     },
   ],
+  [
+    71,
+    {
+      name: 'ContextUsage',
+      reason:
+        'How full the main thread\'s context is: the latest main-thread API request\'s prompt size (uncached input plus cache writes ' +
+        'and reads) and, once a result has named it, the model\'s context window. The handshake cannot tell a client that reads it ' +
+        'from one that does not, so every client gets it. What Eitri 0.2.0 misses is a context gauge on Claude tabs; the counts the ' +
+        'turn spent still arrive on TurnCompleted.usage as before, the CLI\'s compaction is still the COMPACTING and COMPACT_BOUNDARY ' +
+        'notices, permissions are still PermissionRequested/PermissionResolved decided by the sidecar, and a turn still ends with ' +
+        'TurnCompleted; nothing fail-closed is reported only here.',
+    },
+  ],
 ]);
 
 /** Field numbers present at the top level of a protobuf message, in wire order. Throws on a malformed buffer. */

@@ -282,6 +282,7 @@ function sessionNoticeToProto(event: Extract<ClaudeRuntimeEvent, { type: 'sessio
   putText(out, 'fallbackScope', event.fallbackScope, WORD_MAX_CHARS);
   putValue(out, 'noResponseWaitedMs', event.noResponseWaitedMs === undefined ? undefined : toUint64(event.noResponseWaitedMs));
   putValue(out, 'noResponseRetryWaitMs', event.noResponseRetryWaitMs === undefined ? undefined : toUint64(event.noResponseRetryWaitMs));
+  putValue(out, 'limitWindowMinutes', event.limitWindowMinutes === undefined ? undefined : toUint32(event.limitWindowMinutes));
   return out;
 }
 
@@ -480,6 +481,14 @@ export function translateEvent(event: ClaudeRuntimeEvent): Partial<SessionEvent>
       };
     case 'cli_mode_reported':
       return { cliModeReported: { permissionMode: cut(event.permissionMode, WORD_MAX_CHARS) } };
+    case 'context_usage':
+      return {
+        contextUsage: {
+          turnId: event.turnId,
+          usedTokens: toUint64(event.usedTokens),
+          ...(event.windowTokens === undefined ? {} : { windowTokens: toUint64(event.windowTokens) }),
+        },
+      };
     case 'api_request_progress':
       return {
         apiRequestProgress: {
@@ -634,6 +643,7 @@ export function extractTurnId(event: ClaudeRuntimeEvent): string | undefined {
     case 'turn_cause_updated':
     case 'cli_cycle_started':
     case 'api_request_progress':
+    case 'context_usage':
       return event.turnId;
     default:
       // Includes `resume_outcome` deliberately: a resume verdict belongs to the session, not to any

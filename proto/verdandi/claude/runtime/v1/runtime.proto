@@ -1482,6 +1482,12 @@ message SessionNotice {
   optional uint64 no_response_waited_ms = 20;
   // With no_response_waited_ms: how long the retry waits for headers, in milliseconds.
   optional uint64 no_response_retry_wait_ms = 21;
+  // RATE_LIMIT only, capability 'rate_limit_window_v1': the length of the usage window this report is
+  // about, in minutes (a five-hour window is 300, a seven-day window 10080), so a host can name the
+  // window that is near or at its limit. Absent when the provider named no window or one with no fixed
+  // length (Claude's pay-as-you-go overage). A window that applies to one model family only (Claude's
+  // seven-day Opus or Sonnet window) reports its length like the all-models window of the same length.
+  optional uint32 limit_window_minutes = 22;
 }
 
 enum SessionNoticeKind {
@@ -1827,6 +1833,22 @@ message ApiRequestProgress {
   // Estimates count inside a thinking block, from its start to its stop (`content_block_stop` or
   // `message_stop`), and report each time the block's running sum crosses a multiple of 1000.
   optional uint64 thinking_tokens = 3;
+}
+
+// Capability 'context_usage_v1'. How full the main thread's context is, as of its latest API
+// request or compaction: a gauge, not a count of tokens spent (TurnUsage counts those). Sent when the
+// reading changes: after each main-thread API request, after a compaction, and when a turn's result
+// first names the window size (just before that turn's TurnCompleted). A subagent's requests are not
+// reported. The latest report wins; a host keeps no running sum. The response's own output is not
+// counted, so the figure is lower than the agent's own context display after a long reply.
+message ContextUsage {
+  string turn_id = 1;
+  // The prompt size of the latest main-thread request (its uncached input plus the cache writes and
+  // reads, all of which occupy the context window), or what a compaction left.
+  uint64 used_tokens = 2;
+  // The context window of the model that served that request, in tokens. Absent until a result has
+  // named it for that model (the first request of a session, or the first after a model change).
+  optional uint64 window_tokens = 3;
 }
 
 enum ApiRequestStage {
@@ -2368,6 +2390,8 @@ message SessionEvent {
     CliModeReported cli_mode_reported = 60;
     // Capability 'api_request_progress'.
     ApiRequestProgress api_request_progress = 70;
+    // Capability 'context_usage_v1'.
+    ContextUsage context_usage = 71;
   }
 
   // 27-29 are not used (29 was once held for a planning-state event; plan mode's moves are reported by

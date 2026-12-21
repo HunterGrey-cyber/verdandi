@@ -105,12 +105,65 @@ says when a sidecar lists it. The order is the handshake's order.
 | `plan_mode_v1` | 26 | no | always | Plan approval as a typed interaction, `CreateSession.client_interactions.plan_mode`, and `SetPlanning` (see "Plan mode") |
 | `turn_content_v1` | 26 | no | always | Image content on `SendTurn`, within the handshake's `turn_content_limits` (see "Image content (`turn_content_v1`)") |
 | `api_request_progress` | 27 | no | always | The `ApiRequestProgress` event (main thread on a `STREAMING_MODE_PARTIAL` session only, never without partial streaming: `REQUESTING` from `system/status: requesting`, `RESPONDING` from `message_start` or a non-thinking `content_block_start`, `THINKING` on thinking-block start and each time the block's running sum of `estimated_tokens` crosses a multiple of 1000 from block start to stop; `RESPONDING` and tokenless `THINKING` only when the stage changes within one attempt, with `api_retry` and `result` starting anew and no `REQUESTING` on a retry after `api_retry`) and `SessionNotice.no_response_waited_ms` / `.no_response_retry_wait_ms` on `API_RETRY` notices (see "Protocol 3.27") |
+| `context_usage_v1` | 28 | no | always | The `ContextUsage` event: how full the main thread's context is, as the latest main-thread request's prompt size (`used_tokens`: uncached input plus cache writes and reads) or a compaction's `post_tokens`, and the model's `window_tokens` once a result's `modelUsage` has named it; sent when it changes (see "Protocol 3.28") |
+| `rate_limit_window_v1` | 28 | no | always | `SessionNotice.limit_window_minutes` on `RATE_LIMIT` notices: the length of the usage window the report is about (300 for five hours, 10080 for seven days), absent when the CLI named none or one with no fixed length (see "Protocol 3.28") |
 | `executable_host_cli` | 1 | no | always | This build can spawn the `claude` installed on the machine (`ClaudeHostPolicy.executable = HOST_CLI`) |
 | `executable_sdk_bundled` | 1 | no | only in a build that can run the SDK's own CLI (a checkout; not the packaged single-file build) | `ClaudeHostPolicy.executable = SDK_BUNDLED` |
 
 What each minor added, by date, is the `minors` array in `capabilities.json`. Minors 1 to 12 were assigned
 on 2026-09-30, one per additive feature in the order it landed, from the history; until then the handshake
 reported a literal 0 for all of them. Protocol 3.12 is the wire Eitri 0.2.0 was built against.
+
+## Protocol 3.28
+
+Minor 28 adds `context_usage_v1`, how full the main thread's context is, and `rate_limit_window_v1`, which
+usage window a rate-limit report is about. Both names, and the fields', say nothing provider-specific: a
+context gauge and a limit window mean the same for any agent a later provider runs.
+
+**Wire.**
+
+| Where | What | Number | Capability |
+|---|---|---|---|
+| `SessionEvent` arm | `ContextUsage` (`turn_id`, `used_tokens`, optional `window_tokens`) | 71 | `context_usage_v1` |
+| `SessionNotice` | optional `limit_window_minutes` (`RATE_LIMIT` only) | 22 | `rate_limit_window_v1` |
+
+**The gauge.** Read from the CLI's own frames, with no extra request. `used_tokens` is the latest
+main-thread API request's prompt: the `usage` on its response's `message_start` stream event (partial
+streaming, so a response interrupted before its first complete block still counts) and on each complete
+`assistant` message, `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` (a counter
+that is not a safe non-negative integer counts as absent; a message whose counters are all absent or zero,
+or whose model is the CLI's `<synthetic>`, reports nothing). A main-thread `system/compact_boundary` with
+a positive `post_tokens` sets it to that, so a `/compact` turn that makes no request still moves the
+gauge. The response's own output is not counted, so after a long reply the figure is lower than the CLI's
+`/context`. `window_tokens` is `modelUsage[model].contextWindow` of the model that served that request,
+learned from each `result` (by the `modelUsage` key, and by an entry's `canonicalModel` where no key of the
+same result has that key, with or without a window; at most 32 models per session, never evicting the latest
+request's model) and
+absent until a result has named it: the first request of a session, or the first after a `SetModel`,
+which forgets every learned window because a setting such as a larger context can change the window
+under the same model id. A result of a turn that was running when the model changed may still name the
+old setting's window under that id; the next result corrects it. A `conversation_reset` (`/clear`) forgets the reading; the next request reports
+anew. A report is sent only when `used_tokens` or `window_tokens` differs from the last one sent: after
+each main-thread request or compaction whose reading differs (the SDK sends one `assistant` message per
+content block, each with the response's usage), and at a `result` that names the window for the first
+time or names a different one, just before the `TurnCompleted` it produces (after any `TurnStarted` the
+result opened) and with that turn's id; a result that completes no turn reports on the turn still open,
+and with none open sends nothing. A subagent's requests are not reported. The latest report wins; it is
+a gauge, not a count of tokens spent (`TurnCompleted.usage` counts those).
+
+**The limit window.** `rate_limit_info.rateLimitType` as minutes: `five_hour` 300; `seven_day`,
+`seven_day_opus`, `seven_day_sonnet` and `seven_day_overage_included` 10080 (the per-model seven-day
+windows report the same length as the all-models one). `overage` and any type not listed report no
+window; a `rateLimitType` that is neither a string nor null is counted as a malformed field. Overage status fields are
+not forwarded.
+
+**No opt-in and older hosts.** Sent to every host with no opt-in. An older host silently drops
+`SessionEvent` arm 71 (recorded in Eitri 0.2.0's `ALLOWED_UNDECODABLE_EVENT_ARMS`) and ignores
+`SessionNotice` field 22 as an unknown protobuf field; everything it read before is unchanged. The one
+cost to every host is volume: about one `ContextUsage` per main-thread API request takes a slot in the
+session's replay ring (1,000 events), so the ring covers fewer turns and a host reconnecting after a long
+absence meets the replay gap sooner. A sidecar older than 3.28 does not advertise either capability and
+sends neither.
 
 ## Protocol 3.27
 
@@ -588,7 +641,8 @@ of every query's history), `TaskEvent` (33), `SessionNotice` (34) and `Conversat
 
 Nothing fail-closed (a denial, a kill, a downgrade, a refusal) is reported only in these arms: permissions
 are decided by the sidecar and reach the client as `PermissionRequested`/`PermissionResolved`. The
-frozen-client suite lists arms 30 to 35 and arm 70 (`ApiRequestProgress`, added in 3.27) in
+frozen-client suite lists arms 30 to 35, arm 70 (`ApiRequestProgress`, added in 3.27) and arm 71
+(`ContextUsage`, added in 3.28) in
 `ALLOWED_UNDECODABLE_EVENT_ARMS`, each with its reason; any other arm an old client cannot decode fails
 it. `InteractionRequested` and `InteractionResolved` (40, 41)
 reach only a session that asked for questions, which an old client cannot do.
@@ -1000,7 +1054,8 @@ type's name and whose subtype is absent. A host must treat the kind space as ope
 
 `SessionNotice` maps `system/api_retry` (attempt, max retries, delay, optional error status,
 error kind, and optional `no_response` first-byte wait `no_response_waited_ms` and
-`no_response_retry_wait_ms`), `rate_limit_event` (status, reset time, utilization), `system/model_refusal_fallback`
+`no_response_retry_wait_ms`), `rate_limit_event` (status, reset time, utilization, and from 3.28 the
+window's length `limit_window_minutes`), `system/model_refusal_fallback`
 and the defensively read `system/model_fallback` (original/fallback model, scope, content),
 `system/model_refusal_no_fallback` (warning, original model, content), `system/status` only when
 compacting, `system/compact_boundary` (pre/post tokens and trigger), `system/informational`
@@ -1067,9 +1122,11 @@ from the tag's own `runtime.proto` (the same wire as every commit after it until
 release commit. Minor 26 is released: `claude-sidecar-v0.5.0` shipped protocol 3.26 (`plan_mode_v1`,
 `turn_content_v1`), with its mark and fingerprint written in the release commit. Minor 27 is released:
 `claude-sidecar-v0.6.0` shipped protocol 3.27 (`api_request_progress`), with its mark and fingerprint written in the
-release commit, so the live proto is pinned by minor 27's fingerprint and the next wire change starts minor 28. The unmerged branch `feat/2026-11-06-turn-scoped-interrupt` also wrote a minor-25 entry
+release commit. Minor 28 is released: `claude-sidecar-v0.7.0` shipped protocol 3.28 (`context_usage_v1`,
+`rate_limit_window_v1`), with its mark and fingerprint written in the release commit, so the live proto is pinned by
+minor 28's fingerprint and the next wire change starts minor 29. The unmerged branch `feat/2026-11-06-turn-scoped-interrupt` also wrote a minor-25 entry
 (`turn_scoped_interrupt`); it was to take minor 26 when next worked on, and since 26 went to
-plan approval and image content and 27 went to `api_request_progress`, it takes the next free minor. What a client built
+plan approval and image content, 27 to `api_request_progress` and 28 to the context gauge and limit window, it takes the next free minor. What a client built
 against a later minor relies on (Eitri's main branch sends 3.14's
 `cli_permission_mode` and `defer`; its `release/v0.3` branch also sends 3.21's `system_prompt_preset`,
 field 10, when the `system_prompt_preset` capability is offered, until that branch is merged forward
